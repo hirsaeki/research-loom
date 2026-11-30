@@ -17,7 +17,7 @@ def build_boxes(report: dict, spec: dict) -> list[ET.Element]:
             raise ValueError("Unsupported cover schema")
         identification = spec["report_identification"]
         organization = spec["organization"]
-        theme = report["title"]
+        theme = report.get("cover_title") or report["title"]
         if report.get("subtitle"):
             theme += "\n" + report["subtitle"]
         year, month = map(int, report["created_month"].split("-"))

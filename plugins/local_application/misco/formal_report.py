@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import re
@@ -11,7 +12,14 @@ from xml.etree import ElementTree as ET
 
 from plugins.application_errors import LocalApplicationError
 
-from ..publication.publication_docx import PKG, R, W, paragraph_xml
+from ..publication.publication_docx import (
+    PKG,
+    R,
+    W,
+    inline_image_xml,
+    paragraph_xml,
+    table_xml,
+)
 from . import appendix_toc, cover_profile
 
 NS = {"w": W}
@@ -65,14 +73,19 @@ def outline(structure, section_ids):
     return result
 
 
-def _p(text, style="Normal"):
-    node = ET.fromstring(f'<root xmlns:w="{W}">' + paragraph_xml(text, "body") + "</root>")[0]
-    node.find("w:pPr/w:pStyle", NS).set(f"{{{W}}}val", style)
+def _p(text, style="Normal", *, inline_bold=False, page_break_before=False):
+    node = ET.fromstring(
+        f'<root xmlns:w="{W}">' + paragraph_xml(text, "body", inline_bold=inline_bold) + "</root>"
+    )[0]
+    ppr = node.find("w:pPr", NS)
+    ppr.find("w:pStyle", NS).set(f"{{{W}}}val", style)
+    if page_break_before:
+        ET.SubElement(ppr, f"{{{W}}}pageBreakBefore")
     return node
 
 
-def _front(text, style="FormalFrontBody"):
-    return [_p(line, style) for line in text.splitlines() if line.strip()]
+def _front(text, style="FormalFrontBody", *, inline_bold=False):
+    return [_p(line, style, inline_bold=inline_bold) for line in text.splitlines() if line.strip()]
 
 
 def _section(base, part, start="nextPage", numbered=False):
@@ -145,6 +158,17 @@ def _cover_box(text, x, y, width, size, font, *, framed=False):
         ET.SubElement(rp, f"{{{W}}}sz", {f"{{{W}}}val": str(size * 2)})
         ET.SubElement(rr, f"{{{W}}}t").text = line
     return p
+
+
+def _json_safe(value):
+    """customXmlメタデータ出力向けにbytes値をSHA-256ダイジェスト文字列へ変換する。"""
+    if isinstance(value, bytes):
+        return "sha256:" + hashlib.sha256(value).hexdigest()
+    if isinstance(value, dict):
+        return {k: _json_safe(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_json_safe(item) for item in value]
+    return value
 
 
 def assemble(data: bytes, report: dict, group: str, layout: dict) -> bytes:
@@ -230,7 +254,8 @@ def assemble(data: bytes, report: dict, group: str, layout: dict) -> bytes:
     nodes = []
     member = "会員会社限" + ("\n" + report["report_number"] if report.get("report_number") else "")
     nodes.append(_cover_box(member, 163, 20, 27, 12, "ＭＳ ゴシック", framed=True))
-    nodes.append(_cover_box(report["title"], 25, 70, 160, 24, "ＭＳ ゴシック"))
+    cover_title = report.get("cover_title") or report["title"]
+    nodes.append(_cover_box(cover_title, 25, 70, 160, 24, "ＭＳ ゴシック"))
     if report.get("subtitle"):
         nodes.append(_cover_box(report["subtitle"], 25, 100, 160, 18, "ＭＳ ゴシック"))
     year, month = report["created_month"].split("-")
@@ -289,15 +314,108 @@ def assemble(data: bytes, report: dict, group: str, layout: dict) -> bytes:
     nodes.append(_p(""))
     _end_section(nodes, _section(base, "back_divider_reverse"))
     appendix_start = len(nodes)
+    content_width_twips = max(
+        1,
+        int(layout.get("page_width_twips", 11906))
+        - int(layout.get("margin_left_twips", 1418))
+        - int(layout.get("margin_right_twips", 1418)),
+    )
+    inline_bold = bool(layout.get("inline_bold", False))
+    appendix_image_parts: list[tuple[str, str, bytes]] = []
+    next_appendix_img = 1
+    next_appendix_docpr = (
+        max(
+            (
+                int(el.get("id", "0"))
+                for el in document.iter(
+                    "{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}docPr"
+                )
+                if (el.get("id") or "").isdigit()
+            ),
+            default=10,
+        )
+        + 1
+    )
+    appendix_title_count = 0
     for appendix in report.get("appendices", []):
-        nodes.append(_p(appendix["title"], "FormalAppendixTitle"))
-        nodes.extend(_front(appendix["content"]))
+        nodes.append(
+            _p(
+                appendix["title"],
+                "FormalAppendixTitle",
+                page_break_before=appendix_title_count >= 1,
+            )
+        )
+        appendix_title_count += 1
+        blocks = appendix.get("blocks")
+        if blocks is not None:
+            for block in blocks:
+                kind = block["kind"]
+                if kind == "heading2":
+                    nodes.append(_p(block["text"], "FormalAppendixHeading2"))
+                elif kind == "heading3":
+                    nodes.append(_p(block["text"], "FormalAppendixHeading3"))
+                elif kind == "paragraph":
+                    nodes.append(_p(block["text"], "FormalFrontBody", inline_bold=inline_bold))
+                elif kind == "table":
+                    tbl = ET.fromstring(
+                        f'<root xmlns:w="{W}">'
+                        + table_xml(
+                            block["rows"],
+                            total_width_twips=content_width_twips,
+                            inline_bold=inline_bold,
+                        )
+                        + "</root>"
+                    )[0]
+                    nodes.append(tbl)
+                elif kind == "image":
+                    rel_id = f"rIdFormalAppImg{next_appendix_img}"
+                    media_name = f"media/appendix-image-{next_appendix_img}.png"
+                    appendix_image_parts.append((media_name, rel_id, block["data"]))
+                    img_el = ET.fromstring(
+                        inline_image_xml(
+                            width_px=int(block["width"]),
+                            height_px=int(block["height"]),
+                            caption=str(block.get("caption", "")),
+                            rel_id=rel_id,
+                            docpr_id=next_appendix_docpr,
+                            max_width_emu=content_width_twips * 635,
+                        )
+                    )
+                    nodes.append(img_el)
+                    if block.get("caption"):
+                        cap_el = ET.fromstring(
+                            f'<root xmlns:w="{W}">'
+                            + paragraph_xml(
+                                str(block["caption"]),
+                                "caption",
+                                keep_with_next=bool(block.get("source_text")),
+                            )
+                            + "</root>"
+                        )[0]
+                        nodes.append(cap_el)
+                    if block.get("source_text"):
+                        src_el = ET.fromstring(
+                            f'<root xmlns:w="{W}">'
+                            + paragraph_xml(str(block["source_text"]), "source_caption")
+                            + "</root>"
+                        )[0]
+                        nodes.append(src_el)
+                    next_appendix_img += 1
+                    next_appendix_docpr += 1
+                else:
+                    raise LocalApplicationError(
+                        "PUBLICATION-FORMAL-APPENDIX-001",
+                        f"Unsupported appendix block kind: {kind}",
+                    )
+        else:
+            nodes.extend(_front(appendix.get("content", ""), inline_bold=inline_bold))
     for title, field in [
         ("委員会活動記録" if commissioned else "研究会活動記録", "activity_record"),
         ("委員会名簿" if commissioned else "研究会名簿", "roster"),
     ]:
-        nodes.append(_p(title, "FormalAppendixTitle"))
-        nodes.extend(_front(report[field]))
+        nodes.append(_p(title, "FormalAppendixTitle", page_break_before=appendix_title_count >= 1))
+        appendix_title_count += 1
+        nodes.extend(_front(report[field], inline_bold=inline_bold))
     appendix_section = _section(base, "appendix", numbered=True)
     if separate_tocs:
         appendix_toc.mark_range(nodes[appendix_start:], "AUTO_APPENDIX", maximum_id + 2)
@@ -329,11 +447,13 @@ def assemble(data: bytes, report: dict, group: str, layout: dict) -> bytes:
         ET.SubElement(rr, f"{{{W}}}{type_}")
     for index, input_ in enumerate(report.get("footnotes", []), 1):
         marker = input_["marker"]
+        declared_section = input_.get("section_id")
         matches = []
         section_index = -1
         for node in native:
             style = node.find("w:pPr/w:pStyle", NS)
-            if style is not None and re.fullmatch(r"Heading[1-7]", style.get(f"{{{W}}}val", "")):
+            style_val = style.get(f"{{{W}}}val", "") if style is not None else ""
+            if style is not None and re.fullmatch(r"Heading[1-7]", style_val):
                 section_index += 1
             current_section = (
                 report["structure"][section_index]["section_id"]
@@ -341,14 +461,15 @@ def assemble(data: bytes, report: dict, group: str, layout: dict) -> bytes:
                 else None
             )
             found = [t for t in node.findall(".//w:t", NS) if marker in (t.text or "")]
-            if found and (
-                style is None or not style.get(f"{{{W}}}val", "").startswith("FormalBody")
-            ):
+            is_body_style = style_val.startswith("FormalBody") or (
+                declared_section is None and style_val in {"", "Normal"}
+            )
+            if found and not is_body_style:
                 raise LocalApplicationError(
                     "PUBLICATION-FORMAL-FOOTNOTE-001",
                     "Native footnote marker must be in manuscript body text",
                 )
-            if found and current_section != input_["section_id"]:
+            if found and declared_section is not None and current_section != declared_section:
                 raise LocalApplicationError(
                     "PUBLICATION-FORMAL-FOOTNOTE-001",
                     "Footnote marker does not belong to its declared Writer section",
@@ -403,9 +524,11 @@ def assemble(data: bytes, report: dict, group: str, layout: dict) -> bytes:
     for name, size, bold, alignment in [
         ("FormalFrontTitle", 24, True, "center"),
         ("FormalAppendixTitle", 24, True, "both"),
+        ("FormalAppendixHeading2", 22, True, "both"),
+        ("FormalAppendixHeading3", 21, True, "both"),
         ("FormalFrontBody", 21, False, "both"),
         ("FormalAuthor", 21, False, "right"),
-        ("FormalFootnote", 18, False, "both"),
+        ("FormalFootnote", 18, False, "left"),
         ("FormalPageNumber", 21, False, "center"),
         ("TOC1", 21, False, "left"),
         ("TOC2", 21, False, "left"),
@@ -421,8 +544,14 @@ def assemble(data: bytes, report: dict, group: str, layout: dict) -> bytes:
         )
         pr = ET.SubElement(style, f"{{{W}}}pPr")
         ET.SubElement(pr, f"{{{W}}}jc", {f"{{{W}}}val": alignment})
-        if name == "FormalAppendixTitle":
+        if name in {"FormalAppendixTitle", "FormalAppendixHeading2", "FormalAppendixHeading3"}:
             ET.SubElement(pr, f"{{{W}}}keepNext")
+        if name == "FormalAppendixHeading2":
+            ET.SubElement(pr, f"{{{W}}}spacing", {f"{{{W}}}before": "240", f"{{{W}}}after": "60"})
+            ET.SubElement(pr, f"{{{W}}}ind", {f"{{{W}}}firstLine": "0"})
+        if name == "FormalAppendixHeading3":
+            ET.SubElement(pr, f"{{{W}}}spacing", {f"{{{W}}}before": "140", f"{{{W}}}after": "40"})
+            ET.SubElement(pr, f"{{{W}}}ind", {f"{{{W}}}firstLine": "0"})
         if name == "FormalFrontBody":
             ET.SubElement(
                 pr, f"{{{W}}}ind", {f"{{{W}}}firstLine": str(layout["first_line_indent_twips"])}
@@ -451,6 +580,19 @@ def assemble(data: bytes, report: dict, group: str, layout: dict) -> bytes:
         paragraph.insert(1, prefix)
         parts["word/footer-appendix.xml"] = ET.tostring(appendix_footer)
         extra_parts.append(("footer-appendix.xml", "footer", "rIdFormalAppendixFooter"))
+    for media_name, rel_id, img_bytes in appendix_image_parts:
+        parts[f"word/{media_name}"] = img_bytes
+        ET.SubElement(
+            relations,
+            f"{{{PKG}}}Relationship",
+            {"Id": rel_id, "Type": R + "/image", "Target": media_name},
+        )
+    if appendix_image_parts and not any(el.get("Extension") == "png" for el in types):
+        ET.SubElement(
+            types,
+            "{http://schemas.openxmlformats.org/package/2006/content-types}Default",
+            {"Extension": "png", "ContentType": "image/png"},
+        )
     for name, kind, id_ in [
         ("footer1.xml", "footer", "rIdFormalFooter"),
         ("footer-empty.xml", "footer", "rIdFormalEmptyFooter"),
@@ -470,7 +612,7 @@ def assemble(data: bytes, report: dict, group: str, layout: dict) -> bytes:
             },
         )
     meta = ET.Element("formalReport", {"xmlns": "urn:research-loom:publication-formal-report"})
-    metadata = {"report": report, "research_group_type": group}
+    metadata = {"report": _json_safe(report), "research_group_type": group}
     if separate_tocs:
         metadata["word_toc_helper_sha256"] = layout["misco_appendix_toc"]["helper_sha256"]
     meta.text = json.dumps(metadata, ensure_ascii=False)
@@ -646,7 +788,11 @@ def inspect_formal(data: bytes, report: dict, group: str, layout: dict) -> list[
                 (f"TOC{level}", 21, "ＭＳ ゴシック", "ＭＳ ゴシック", False)
                 for level in range(1, 4)
             ]
-            expected_styles += [("FormalAppendixTitle", 24, "ＭＳ ゴシック", "Century", True)]
+            expected_styles += [
+                ("FormalAppendixTitle", 24, "ＭＳ ゴシック", "Century", True),
+                ("FormalAppendixHeading2", 22, "ＭＳ ゴシック", "Century", True),
+                ("FormalAppendixHeading3", 21, "ＭＳ ゴシック", "Century", True),
+            ]
             expected_styles += [
                 (f"FormalBody{level}", 21, "ＭＳ 明朝", "Century", False) for level in range(1, 8)
             ]
@@ -721,7 +867,8 @@ def inspect_formal(data: bytes, report: dict, group: str, layout: dict) -> list[
                 if not any(
                     f"margin-left:{x}mm;" in node.get("style", "")
                     and f"margin-top:{y}mm;" in node.get("style", "")
-                    and value in "".join(t.text or "" for t in node.iter(f"{{{W}}}t"))
+                    and re.sub(r"\s+", "", value)
+                    in re.sub(r"\s+", "", "".join(t.text or "" for t in node.iter(f"{{{W}}}t")))
                     for node in cover_shapes
                 ):
                     problems.append("cover-position:" + value[:40])

@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import re
 import zipfile
 from typing import Any
 from xml.etree import ElementTree as ET
@@ -21,6 +22,32 @@ A = "http://schemas.openxmlformats.org/drawingml/2006/main"
 WP = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
 PIC = "http://schemas.openxmlformats.org/drawingml/2006/picture"
 PKG = "http://schemas.openxmlformats.org/package/2006/relationships"
+
+_INLINE_BOLD_RE = re.compile(r"(\*\*[^*\n]+\*\*)")
+
+
+def _inline_runs_xml(text: str, *, inline_bold: bool = False) -> str:
+    """テキストをOOXMLの<w:r>列へ変換する（inline_bold有効時は**...**を太字ランへ変換）。"""
+
+    def _segment_runs(segment: str, *, bold: bool) -> str:
+        body = '</w:t><w:br/><w:t xml:space="preserve">'.join(_text(segment).split("\n"))
+        body = body.replace("\t", '</w:t><w:tab/><w:t xml:space="preserve">')
+        rpr = "<w:rPr><w:b/><w:bCs/></w:rPr>" if bold else ""
+        return f'<w:r>{rpr}<w:t xml:space="preserve">{body}</w:t></w:r>'
+
+    if not inline_bold or "**" not in text:
+        return _segment_runs(text, bold=False)
+
+    parts = _INLINE_BOLD_RE.split(text)
+    rendered = []
+    for part in parts:
+        if not part:
+            continue
+        if len(part) >= 5 and part.startswith("**") and part.endswith("**"):
+            rendered.append(_segment_runs(part[2:-2], bold=True))
+        else:
+            rendered.append(_segment_runs(part, bold=False))
+    return "".join(rendered) or _segment_runs("", bold=False)
 
 
 def _text(text: str) -> str:
@@ -48,6 +75,7 @@ def paragraph_xml(
     reference_left_indent_twips: int = 0,
     reference_hanging_twips: int = 0,
     keep_with_next: bool = False,
+    inline_bold: bool = False,
 ) -> str:
     style = {
         "title": "Title",
@@ -62,8 +90,7 @@ def paragraph_xml(
     }.get(role, "Normal")
     if role.startswith("heading") and role[7:].isdigit():
         style = "Heading" + role[7:]
-    runs = '</w:t><w:br/><w:t xml:space="preserve">'.join(_text(text).split("\n"))
-    runs = runs.replace("\t", '</w:t><w:tab/><w:t xml:space="preserve">')
+    runs_xml = _inline_runs_xml(text, inline_bold=inline_bold)
     start = f'<w:bookmarkStart w:id="{bookmark[0]}" w:name="{bookmark[1]}"/>' if bookmark else ""
     end = f'<w:bookmarkEnd w:id="{bookmark[0]}"/>' if bookmark else ""
     indent = ""
@@ -79,11 +106,16 @@ def paragraph_xml(
     keep = "<w:keepNext/>" if keep_with_next or role == "reference_heading" else ""
     if role in {"source_caption", "reference"}:
         keep += "<w:keepLines/>"
-    return f'<w:p><w:pPr><w:pStyle w:val="{style}"/>{indent}{keep}</w:pPr>{start}<w:r><w:t xml:space="preserve">{runs}</w:t></w:r>{end}</w:p>'
+    return (
+        f'<w:p><w:pPr><w:pStyle w:val="{style}"/>{indent}{keep}</w:pPr>{start}{runs_xml}{end}</w:p>'
+    )
 
 
 def _table(
-    rows: list[list[str]], total_width_twips: int = 9360, keep_with_next: bool = False
+    rows: list[list[str]],
+    total_width_twips: int = 9360,
+    keep_with_next: bool = False,
+    inline_bold: bool = False,
 ) -> str:
     width = max(1, total_width_twips // len(rows[0]))
     borders = "".join(
@@ -100,16 +132,71 @@ def _table(
         result.append(
             "<w:tr><w:trPr><w:cantSplit/>" + ("<w:tblHeader/>" if index == 0 else "") + "</w:trPr>"
         )
+        # 2行以上の表では見出し行（先頭行）がページ末尾へ孤立しないようkeepNextを付与する
+        row_keep_next = True if (index == 0 and len(rows) >= 2) else keep_with_next
         for cell in row:
             result.append(
                 f'<w:tc><w:tcPr><w:tcW w:w="{width}" w:type="dxa"/></w:tcPr>'
                 + paragraph_xml(
-                    cell, "header" if index == 0 else "cell", keep_with_next=keep_with_next
+                    cell,
+                    "header" if index == 0 else "cell",
+                    keep_with_next=row_keep_next,
+                    inline_bold=inline_bold,
                 )
                 + "</w:tc>"
             )
         result.append("</w:tr>")
     return "".join(result) + "</w:tbl>"
+
+
+def table_xml(
+    rows: list[list[str]],
+    total_width_twips: int = 9360,
+    keep_with_next: bool = False,
+    inline_bold: bool = False,
+) -> str:
+    """OOXMLのネイティブ表要素（<w:tbl>）を生成する公開ヘルパー。"""
+    return _table(
+        rows,
+        total_width_twips=total_width_twips,
+        keep_with_next=keep_with_next,
+        inline_bold=inline_bold,
+    )
+
+
+def inline_image_xml(
+    *,
+    width_px: int,
+    height_px: int,
+    caption: str,
+    rel_id: str,
+    docpr_id: int,
+    max_width_emu: int = 5943600,
+    max_height_emu: int = 4800000,
+    centered: bool = True,
+) -> str:
+    """OOXMLのインラインPNG図版段落（<w:p>）を生成する公開ヘルパー。"""
+    width_emu = max(1, int(width_px)) * 9525
+    height_emu = max(1, int(height_px)) * 9525
+    scale = min(1.0, max_width_emu / width_emu, max_height_emu / height_emu)
+    cx = max(1, int(width_emu * scale))
+    cy = max(1, int(height_emu * scale))
+    desc = quoteattr(caption)
+    jc = '<w:jc w:val="center"/>' if centered else ""
+    return (
+        f'<w:p xmlns:w="{W}" xmlns:r="{R}" xmlns:wp="{WP}" xmlns:a="{A}" xmlns:pic="{PIC}">'
+        f"<w:pPr>{jc}<w:keepNext/></w:pPr>"
+        f'<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">'
+        f'<wp:extent cx="{cx}" cy="{cy}"/>'
+        f'<wp:docPr id="{docpr_id}" name={desc} descr={desc}/>'
+        '<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>'
+        f'<a:graphic><a:graphicData uri="{PIC}"><pic:pic>'
+        f'<pic:nvPicPr><pic:cNvPr id="{docpr_id}" name={desc}/><pic:cNvPicPr/></pic:nvPicPr>'
+        f'<pic:blipFill><a:blip r:embed="{rel_id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+        f'<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>'
+        '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>'
+        "</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"
+    )
 
 
 def _image(block: dict[str, Any], index: int, max_width_emu: int = 5943600) -> str:
@@ -159,6 +246,7 @@ def docx_bytes(lines: list[tuple[str, Any]], layout: dict[str, Any] | None = Non
     margin_left = int(layout.get("margin_left_twips", 1440))
     content_width_twips = max(1, page_width - margin_left - margin_right)
     content_width_emu = content_width_twips * 635
+    inline_bold = bool(layout.get("inline_bold", False))
     body = []
     images = {}
     relationships = [
@@ -175,6 +263,7 @@ def docx_bytes(lines: list[tuple[str, Any]], layout: dict[str, Any] | None = Non
                     first_line_indent_twips=int(layout.get("first_line_indent_twips", 0)),
                     reference_left_indent_twips=int(layout.get("reference_left_indent_twips", 0)),
                     reference_hanging_twips=int(layout.get("reference_hanging_twips", 0)),
+                    inline_bold=inline_bold and role == "body",
                 )
             )
             continue
