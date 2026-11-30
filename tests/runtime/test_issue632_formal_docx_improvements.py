@@ -40,7 +40,6 @@ class TestIssue632FormalDocxImprovements(unittest.TestCase):
         spec = json.loads(SPEC_PATH.read_text(encoding="utf-8"))
         layout = dict(spec["formal_spec_profile"]["docx_layout"])
         layout["formal_document"] = True
-        layout["inline_bold"] = True
         return layout
 
     def test_table_header_keep_next_and_inline_bold(self) -> None:
@@ -191,6 +190,15 @@ class TestIssue632FormalDocxImprovements(unittest.TestCase):
             "https://example.com/very-long-url",
             "".join(t.text or "" for t in note_el.iter(f"{{{W}}}t")),
         )
+
+        # 6. MISCO 1.6.0既定レイアウトのままで本文・付録の**...**が太字ランとして反映されている
+        bold_run_texts = [
+            "".join(t.text or "" for t in r.findall("w:t", NS))
+            for r in doc.findall(".//w:body//w:r", NS)
+            if r.find("w:rPr/w:b", NS) is not None
+        ]
+        self.assertIn("重要な強調", bold_run_texts)
+        self.assertIn("太字", bold_run_texts)
 
 
 if __name__ == "__main__":

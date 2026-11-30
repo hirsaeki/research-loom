@@ -320,7 +320,7 @@ def assemble(data: bytes, report: dict, group: str, layout: dict) -> bytes:
         - int(layout.get("margin_left_twips", 1418))
         - int(layout.get("margin_right_twips", 1418)),
     )
-    inline_bold = bool(layout.get("inline_bold", False))
+    inline_bold = bool(layout.get("inline_bold", True))
     appendix_image_parts: list[tuple[str, str, bytes]] = []
     next_appendix_img = 1
     next_appendix_docpr = (
