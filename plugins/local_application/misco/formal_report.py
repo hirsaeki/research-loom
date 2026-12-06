@@ -267,6 +267,7 @@ def assemble(data: bytes, report: dict, group: str, layout: dict) -> bytes:
     if not commissioned and layout.get("misco_cover"):
         nodes = cover_profile.build_boxes(report, layout["misco_cover"])
     _end_section(nodes, _section(base, "cover"))
+    inline_bold = bool(layout.get("inline_bold", True))
     nodes.append(_p(""))
     _end_section(nodes, _section(base, "cover_reverse"))
     nodes.append(_p("要約" if commissioned else "要旨", "FormalFrontTitle"))
@@ -279,7 +280,7 @@ def assemble(data: bytes, report: dict, group: str, layout: dict) -> bytes:
         )
     elif report.get("abstract_author"):
         nodes.append(_p(report["abstract_author"], "FormalAuthor"))
-    nodes.extend(_front(report["abstract"]))
+    nodes.extend(_front(report["abstract"], inline_bold=inline_bold))
     _end_section(nodes, _section(base, "abstract"))
     # evenPage makes the following two-page divider begin on a left page;
     # the Host validates the actual odd-page blank after field updates.
@@ -303,7 +304,7 @@ def assemble(data: bytes, report: dict, group: str, layout: dict) -> bytes:
     _end_section(nodes, _section(base, "contents"))
     if introduction_required:
         nodes.append(_p("はじめに", "FormalFrontTitle"))
-        nodes.extend(_front(report["introduction"]))
+        nodes.extend(_front(report["introduction"], inline_bold=inline_bold))
         _end_section(nodes, _section(base, "introduction", "oddPage"))
     nodes.extend(native)
     # Word's evenPage break uses the logical page number and would change a
@@ -320,7 +321,6 @@ def assemble(data: bytes, report: dict, group: str, layout: dict) -> bytes:
         - int(layout.get("margin_left_twips", 1418))
         - int(layout.get("margin_right_twips", 1418)),
     )
-    inline_bold = bool(layout.get("inline_bold", True))
     appendix_image_parts: list[tuple[str, str, bytes]] = []
     next_appendix_img = 1
     next_appendix_docpr = (
@@ -740,6 +740,12 @@ def inspect_formal(data: bytes, report: dict, group: str, layout: dict) -> list[
                     "organization", "三井情報システム協議会（ＭＩＳＣＯ）"
                 )
             )
+            inline_bold = bool(layout.get("inline_bold", True))
+            inline_bold_fields = {
+                report["abstract"],
+                report["activity_record"],
+                report["roster"],
+            }
             for value in [
                 report["title"],
                 report["abstract"],
@@ -749,7 +755,12 @@ def inspect_formal(data: bytes, report: dict, group: str, layout: dict) -> list[
                 organization,
                 "無断転載を禁じます",
             ]:
-                if re.sub(r"\s+", "", value) not in re.sub(r"\s+", "", text):
+                expected = (
+                    re.sub(r"\*\*([^*\n]+)\*\*", r"\1", value)
+                    if inline_bold and value in inline_bold_fields
+                    else value
+                )
+                if re.sub(r"\s+", "", expected) not in re.sub(r"\s+", "", text):
                     problems.append("missing-content:" + value[:40])
             ref_ids = {
                 node.get(f"{{{W}}}id") for node in document.iter(f"{{{W}}}footnoteReference")
