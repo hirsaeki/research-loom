@@ -88,6 +88,30 @@ class TestIssue632FormalDocxImprovements(unittest.TestCase):
                 ("title", "AIの進化とMISCO企業への影響"),
                 ("heading1", "第１章　はじめに"),
                 ("body", "本文の記述です__FN1__。**重要な強調**を含みます。"),
+                (
+                    "exhibit",
+                    {
+                        "kind": "table",
+                        "ref": "tbl-1",
+                        "caption": "表１－１　本文表の太字テスト",
+                        "rows": [["項目", "説明"], ["**表セル太字**", "通常値"]],
+                        "provenance": "test",
+                    },
+                ),
+                (
+                    "exhibit",
+                    {
+                        "kind": "image",
+                        "ref": "fig-1",
+                        "caption": "図１－１　凡例表の太字テスト",
+                        "data": PNG_1X1,
+                        "width": 100,
+                        "height": 80,
+                        "asset_digest": "sha256:test",
+                        "legend_rows": [["区分", "意味"], ["**凡例太字**", "通常"]],
+                        "provenance": "test",
+                    },
+                ),
             ],
             layout=layout,
         )
@@ -98,7 +122,7 @@ class TestIssue632FormalDocxImprovements(unittest.TestCase):
             "research_kind": "research_theme",
             "created_month": "2027-02",
             "report_number": "",
-            "abstract": "要旨の段落です。",
+            "abstract": "要旨の**要旨太字**段落です。",
             "appendices": [
                 {
                     "title": "付録１　構造化付録テスト",
@@ -168,7 +192,7 @@ class TestIssue632FormalDocxImprovements(unittest.TestCase):
             and st.get(f"{{{W}}}val") == "FormalAppendixHeading2"
         ]
         self.assertEqual(h2_texts, ["付１－１　節見出し"])
-        self.assertEqual(len(doc.findall(".//w:body/w:tbl", NS)), 1)
+        self.assertEqual(len(doc.findall(".//w:body/w:tbl", NS)), 3)
         self.assertTrue(any(rel.get("Target") == "media/appendix-image-1.png" for rel in rels))
 
         # 4. 表紙タイトルの明示改行が2段落へ展開されている
@@ -191,14 +215,87 @@ class TestIssue632FormalDocxImprovements(unittest.TestCase):
             "".join(t.text or "" for t in note_el.iter(f"{{{W}}}t")),
         )
 
-        # 6. MISCO 1.6.0既定レイアウトのままで本文・付録の**...**が太字ランとして反映されている
+        # 6. MISCO 1.6.0既定レイアウトのままで本文・表・凡例・要旨・付録の**...**が太字ランとして反映されている
         bold_run_texts = [
             "".join(t.text or "" for t in r.findall("w:t", NS))
             for r in doc.findall(".//w:body//w:r", NS)
             if r.find("w:rPr/w:b", NS) is not None
         ]
         self.assertIn("重要な強調", bold_run_texts)
+        self.assertIn("表セル太字", bold_run_texts)
+        self.assertIn("凡例太字", bold_run_texts)
+        self.assertIn("要旨太字", bold_run_texts)
         self.assertIn("太字", bold_run_texts)
+        leftover_stars = [
+            t.text for t in doc.iter(f"{{{W}}}t") if t.text is not None and "**" in t.text
+        ]
+        self.assertEqual(leftover_stars, [])
+
+    def test_introduction_inline_bold_and_opt_out(self) -> None:
+        # はじめに（introduction）でもinline_boldが効き、inline_bold=Falseで無効化できる
+        layout = self._layout()
+        body_docx = publication_docx.docx_bytes(
+            [
+                ("title", "導入部テスト"),
+                ("heading1", "第１章　概要"),
+                ("body", "本文の**強調**。"),
+            ],
+            layout=layout,
+        )
+        report = {
+            "title": "導入部テスト",
+            "subtitle": "",
+            "research_kind": "research_theme",
+            "created_month": "2027-02",
+            "report_number": "",
+            "abstract": "要旨の**強調A**。",
+            "introduction": "はじめにの**強調B**。",
+            "appendices": [],
+            "activity_record": "活動記録。",
+            "roster": "名簿。",
+            "footnotes": [],
+            "structure": [],
+        }
+
+        assembled_on = formal_report.assemble(body_docx, report, group="G", layout=layout)
+        self.assertEqual(formal_report.inspect_formal(assembled_on, report, "G", layout), [])
+        with zipfile.ZipFile(io.BytesIO(assembled_on)) as archive:
+            doc_on = ET.fromstring(archive.read("word/document.xml"))
+        bold_on = [
+            "".join(t.text or "" for t in r.findall("w:t", NS))
+            for r in doc_on.findall(".//w:body//w:r", NS)
+            if r.find("w:rPr/w:b", NS) is not None
+        ]
+        self.assertIn("強調A", bold_on)
+        self.assertIn("強調B", bold_on)
+
+        layout_off = dict(layout)
+        layout_off["inline_bold"] = False
+        body_off = publication_docx.docx_bytes(
+            [
+                ("title", "導入部テスト"),
+                ("heading1", "第１章　概要"),
+                (
+                    "exhibit",
+                    {
+                        "kind": "table",
+                        "ref": "tbl-off",
+                        "caption": "表１－１　無効化テスト",
+                        "rows": [["項目"], ["**そのまま**"]],
+                        "provenance": "test",
+                    },
+                ),
+            ],
+            layout=layout_off,
+        )
+        assembled_off = formal_report.assemble(body_off, report, group="G", layout=layout_off)
+        self.assertEqual(formal_report.inspect_formal(assembled_off, report, "G", layout_off), [])
+        with zipfile.ZipFile(io.BytesIO(assembled_off)) as archive:
+            doc_off = ET.fromstring(archive.read("word/document.xml"))
+        all_text_off = "".join(t.text or "" for t in doc_off.iter(f"{{{W}}}t"))
+        self.assertIn("**そのまま**", all_text_off)
+        self.assertIn("**強調A**", all_text_off)
+        self.assertIn("**強調B**", all_text_off)
 
 
 if __name__ == "__main__":

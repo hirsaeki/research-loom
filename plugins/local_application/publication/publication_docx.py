@@ -284,7 +284,7 @@ def docx_bytes(lines: list[tuple[str, Any]], layout: dict[str, Any] | None = Non
                 body.append(
                     paragraph_xml(block["source_text"], "source_caption", keep_with_next=True)
                 )
-            body.append(_table(block["rows"], content_width_twips))
+            body.append(_table(block["rows"], content_width_twips, inline_bold=inline_bold))
             if block.get("explanatory_note"):
                 body.append(paragraph_xml(block["explanatory_note"], "source_caption"))
         elif block["kind"] == "image":
@@ -302,6 +302,7 @@ def docx_bytes(lines: list[tuple[str, Any]], layout: dict[str, Any] | None = Non
                         block["legend_rows"],
                         content_width_twips,
                         keep_with_next=compact_legend and bool(block.get("note")),
+                        inline_bold=inline_bold,
                     )
                 )
             name = f"media/image-{index}.png"
