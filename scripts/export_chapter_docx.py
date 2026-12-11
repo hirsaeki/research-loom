@@ -285,6 +285,102 @@ def _inject_native_footnotes(
     return buf.getvalue()
 
 
+def _apply_chapter_typography(docx_raw: bytes, layout: dict[str, Any]) -> bytes:
+    """見出し前の条件付き空行・連続図表間の1行空き・深さ別字下げ・脚注頁毎採番を適用する。"""
+    ET.register_namespace("w", W_NS)
+    ET.register_namespace("r", R_NS)
+    with zipfile.ZipFile(io.BytesIO(docx_raw), "r") as zin:
+        files = {name: zin.read(name) for name in zin.namelist()}
+
+    doc_xml = ET.fromstring(files["word/document.xml"])
+    body = doc_xml.find(f"{{{W_NS}}}body")
+    if body is None:
+        return docx_raw
+
+    first_line = int(layout.get("first_line_indent_twips") or 227)
+    depth_left = {1: 0, 2: 0, 3: first_line, 4: 453, 5: 680, 6: 907, 7: 1134}
+
+    def _blank_p() -> ET.Element:
+        p_el = ET.Element(f"{{{W_NS}}}p")
+        ppr = ET.SubElement(p_el, f"{{{W_NS}}}pPr")
+        ET.SubElement(ppr, f"{{{W_NS}}}pStyle", {f"{{{W_NS}}}val": "Normal"})
+        return p_el
+
+    children = list(body)
+    sect_pr = None
+    if children and children[-1].tag == f"{{{W_NS}}}sectPr":
+        sect_pr = children.pop()
+
+    # 1. 見出し前の条件付き空行および連続図表間の1行空きを挿入
+    spaced: list[ET.Element] = []
+    for el in children:
+        st_el = el.find(f"{{{W_NS}}}pPr/{{{W_NS}}}pStyle")
+        name = st_el.attrib.get(f"{{{W_NS}}}val", "") if st_el is not None else ""
+        prev = spaced[-1] if spaced else None
+        prev_st_el = prev.find(f"{{{W_NS}}}pPr/{{{W_NS}}}pStyle") if prev is not None else None
+        prev_name = prev_st_el.attrib.get(f"{{{W_NS}}}val", "") if prev_st_el is not None else ""
+        prev_has_text = prev is not None and bool(
+            "".join(t.text or "" for t in prev.iter(f"{{{W_NS}}}t"))
+        )
+        is_new_exhibit = name == "Caption" or any(sub.tag.endswith("}blip") for sub in el.iter())
+        prev_is_exhibit_end = prev is not None and (
+            prev.tag == f"{{{W_NS}}}tbl" or prev_name == "SourceCaption"
+        )
+        if (
+            prev_has_text
+            and (name in {"Heading2", "Heading3"} or (name == "Heading4" and prev_name == "Normal"))
+        ) or (prev_is_exhibit_end and is_new_exhibit):
+            spaced.append(_blank_p())
+        spaced.append(el)
+
+    # 2. 見出し深さに応じた本文インデント（先頭1字下げ＋深さ3以降で左字下げ）を適用
+    depth = 1
+    for el in spaced:
+        if el.tag != f"{{{W_NS}}}p":
+            continue
+        st_el = el.find(f"{{{W_NS}}}pPr/{{{W_NS}}}pStyle")
+        name = st_el.attrib.get(f"{{{W_NS}}}val", "") if st_el is not None else ""
+        if re.fullmatch(r"Heading[1-7]", name):
+            depth = int(name[-1])
+            continue
+        if (
+            name in ("", "Normal")
+            and "".join(t.text or "" for t in el.iter(f"{{{W_NS}}}t")).strip()
+        ):
+            if any(sub.tag.endswith("}blip") for sub in el.iter()):
+                continue
+            ppr = el.find(f"{{{W_NS}}}pPr")
+            if ppr is None:
+                ppr = ET.Element(f"{{{W_NS}}}pPr")
+                el.insert(0, ppr)
+            for old_ind in list(ppr.findall(f"{{{W_NS}}}ind")):
+                ppr.remove(old_ind)
+            ind_attrs = {f"{{{W_NS}}}firstLine": str(first_line)}
+            left_val = depth_left.get(depth, 0)
+            if left_val > 0:
+                ind_attrs[f"{{{W_NS}}}left"] = str(left_val)
+            ET.SubElement(ppr, f"{{{W_NS}}}ind", ind_attrs)
+
+    # 3. 脚注の頁ごと採番再開（eachPage）を設定
+    if sect_pr is not None:
+        if sect_pr.find(f"{{{W_NS}}}footnotePr") is None:
+            fn_pr = ET.SubElement(sect_pr, f"{{{W_NS}}}footnotePr")
+            ET.SubElement(fn_pr, f"{{{W_NS}}}numRestart", {f"{{{W_NS}}}val": "eachPage"})
+        spaced.append(sect_pr)
+
+    for ch in list(body):
+        body.remove(ch)
+    for ch in spaced:
+        body.append(ch)
+
+    files["word/document.xml"] = ET.tostring(doc_xml, encoding="utf-8", xml_declaration=True)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zout:
+        for name, data in files.items():
+            zout.writestr(name, data)
+    return buf.getvalue()
+
+
 def _resolve_image_path(src: str, input_dir: Path, media_dir: Path | None) -> Path:
     """Markdown画像参照から実画像ファイルを解決する。"""
     direct = (input_dir / src).resolve()
@@ -466,20 +562,26 @@ def export_chapter_docx(
             doc_lines.append(("body", body_txt))
         i += 1
 
+    # 正式仕様JSONのレイアウト定義を読み込む（formal_spec_profile.docx_layout または layout）
     layout: dict[str, Any] = {}
     if layout_spec is not None:
         if not layout_spec.is_file():
             raise FileNotFoundError(f"レイアウト仕様JSONが見つかりません: {layout_spec}")
         spec_data = json.loads(layout_spec.read_text(encoding="utf-8"))
-        layout = dict(spec_data.get("layout", {}))
+        nested = spec_data.get("formal_spec_profile", {}).get("docx_layout")
+        if isinstance(nested, dict):
+            layout = dict(nested)
+        elif isinstance(spec_data.get("layout"), dict):
+            layout = dict(spec_data["layout"])
     layout["formal_document"] = True
 
     docx_raw = publication_docx.docx_bytes(doc_lines, layout=layout)
     body_font = str(layout.get("body_font") or "ＭＳ 明朝")
-    ascii_font = str(layout.get("body_ascii_font") or "Century")
+    ascii_font = str(layout.get("body_latin_font") or layout.get("body_ascii_font") or "Century")
     docx_raw = _inject_native_footnotes(
         docx_raw, footnotes, body_font=body_font, ascii_font=ascii_font
     )
+    docx_raw = _apply_chapter_typography(docx_raw, layout)
 
     page_w = int(layout.get("page_width_twips") or 11906)
     margin_l = int(layout.get("margin_left_twips") or 1418)

@@ -116,6 +116,93 @@ class ExportChapterDocxTest(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 export_chapter_docx(md_path, out_docx)
 
+    def test_applies_nested_docx_layout_depth_indent_and_consecutive_exhibit_gap(self) -> None:
+        spec_path = (
+            Path(__file__).resolve().parents[2]
+            / "profiles/publication/misco/1.6.0/resources/publication-formal-spec.json"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            media = root / "media"
+            media.mkdir()
+            (media / "fig.png").write_bytes(_minimal_png_bytes())
+
+            md_path = root / "ch.md"
+            md_path.write_text(
+                "\n".join(
+                    [
+                        "# 第6章　テスト",
+                        "",
+                        "## ６－１　節見出し",
+                        "",
+                        "### （１）　項見出し",
+                        "",
+                        "項配下の本文段落である。",
+                        "",
+                        "![図](media/fig.png)",
+                        "図6-1　テスト図",
+                        "出典：本研究会作成",
+                        "",
+                        "表6-1　テスト表",
+                        "出典：本研究会作成",
+                        "",
+                        "| 列1 | 列2 |",
+                        "| --- | --- |",
+                        "| A | B |",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            out_docx = root / "out.docx"
+            export_chapter_docx(md_path, out_docx, layout_spec=spec_path)
+
+            with zipfile.ZipFile(out_docx, "r") as zf:
+                doc_xml = ET.fromstring(zf.read("word/document.xml"))
+                styles_xml = ET.fromstring(zf.read("word/styles.xml"))
+
+            # 40×40グリッド・上30mm/他25mm余白・脚注eachPageを確認
+            sect_pr = doc_xml.find(f".//{{{W_NS}}}sectPr")
+            self.assertIsNotNone(sect_pr)
+            assert sect_pr is not None
+            grid = sect_pr.find(f"{{{W_NS}}}docGrid")
+            self.assertIsNotNone(grid)
+            assert grid is not None
+            self.assertEqual(grid.attrib.get(f"{{{W_NS}}}linePitch"), "342")
+            self.assertEqual(grid.attrib.get(f"{{{W_NS}}}charSpace"), "3430")
+            mar = sect_pr.find(f"{{{W_NS}}}pgMar")
+            self.assertIsNotNone(mar)
+            assert mar is not None
+            self.assertEqual(mar.attrib.get(f"{{{W_NS}}}top"), "1701")
+            fn_restart = sect_pr.find(f"{{{W_NS}}}footnotePr/{{{W_NS}}}numRestart")
+            self.assertIsNotNone(fn_restart)
+            assert fn_restart is not None
+            self.assertEqual(fn_restart.attrib.get(f"{{{W_NS}}}val"), "eachPage")
+
+            # 本文フォントがＭＳ 明朝であること
+            normal_fonts = styles_xml.find(
+                f".//{{{W_NS}}}style[@{{{W_NS}}}styleId='Normal']/{{{W_NS}}}rPr/{{{W_NS}}}rFonts"
+            )
+            self.assertIsNotNone(normal_fonts)
+            assert normal_fonts is not None
+            self.assertEqual(normal_fonts.attrib.get(f"{{{W_NS}}}eastAsia"), "ＭＳ 明朝")
+
+            # 項見出し配下の本文が左1字＋先頭1字下げになっていること、図6-1出典と表6-1表題の間に空行があること
+            body = doc_xml.find(f"{{{W_NS}}}body")
+            assert body is not None
+            elems = list(body)
+            texts = ["".join(t.text or "" for t in el.iter(f"{{{W_NS}}}t")).strip() for el in elems]
+            h3_body_idx = texts.index("項配下の本文段落である。")
+            ind = elems[h3_body_idx].find(f"{{{W_NS}}}pPr/{{{W_NS}}}ind")
+            self.assertIsNotNone(ind)
+            assert ind is not None
+            self.assertEqual(ind.attrib.get(f"{{{W_NS}}}left"), "227")
+            self.assertEqual(ind.attrib.get(f"{{{W_NS}}}firstLine"), "227")
+
+            fig_src_idx = texts.index("図6-1　テスト図") + 1
+            tbl_cap_idx = texts.index("表6-1　テスト表")
+            self.assertEqual(tbl_cap_idx, fig_src_idx + 2)
+            self.assertEqual(texts[fig_src_idx + 1], "")
+
     def test_rejects_undefined_footnote_reference(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
