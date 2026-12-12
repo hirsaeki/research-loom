@@ -63,13 +63,14 @@ class ExportChapterDocxTest(unittest.TestCase):
                         "",
                         "| 項目 | 内容 |",
                         "| --- | --- |",
-                        "| **A** | 説明テキスト |",
+                        "| **A** | 説明テキスト[^fn2] |",
                         "",
                         "注：これは表注である。",
                         "",
                         "## 脚注",
                         "",
                         "[^fn1]: *Sample Source (2026). https://example.com/report",
+                        "[^fn2]: Table source",
                     ]
                 ),
                 encoding="utf-8",
@@ -79,7 +80,7 @@ class ExportChapterDocxTest(unittest.TestCase):
 
             self.assertEqual(summary["tables"], 1)
             self.assertEqual(summary["images"], 1)
-            self.assertEqual(summary["footnotes"], 1)
+            self.assertEqual(summary["footnotes"], 2)
             self.assertGreaterEqual(summary["bold_runs"], 2)
             self.assertTrue(out_docx.is_file())
 
@@ -101,8 +102,10 @@ class ExportChapterDocxTest(unittest.TestCase):
                 for el in fn_xml.findall(f"{{{W_NS}}}footnote")
                 if int(el.attrib.get(f"{{{W_NS}}}id", "0")) > 0
             ]
-            self.assertEqual(fn_refs, ["1"])
-            self.assertEqual(fn_defs, ["1"])
+            self.assertEqual(fn_refs, ["1", "2"])
+            self.assertEqual(fn_defs, ["1", "2"])
+            self.assertIsNotNone(doc_xml.find(f".//{{{W_NS}}}tc//{{{W_NS}}}footnoteReference"))
+            self.assertNotIn("[^fn", all_text)
 
             tbl = doc_xml.find(f".//{{{W_NS}}}tbl")
             self.assertIsNotNone(tbl)
@@ -210,6 +213,34 @@ class ExportChapterDocxTest(unittest.TestCase):
             md_path.write_text("# 第1章\n\n未定義の脚注[^fn99]。\n", encoding="utf-8")
             with self.assertRaises(ValueError):
                 export_chapter_docx(md_path, root / "out.docx")
+
+    def test_wide_table_fits_text_area(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            md = Path(tmp) / "chapter.md"
+            out = md.with_suffix(".docx")
+            md.write_text(
+                "| A " * 15 + "|\n" + "| --- " * 15 + "|\n" + "| B " * 15 + "|", encoding="utf-8"
+            )
+            export_chapter_docx(md, out)
+            with zipfile.ZipFile(out) as archive:
+                doc = ET.fromstring(archive.read("word/document.xml"))
+            widths = [int(c.attrib[f"{{{W_NS}}}w"]) for c in doc.iter(f"{{{W_NS}}}gridCol")]
+            self.assertEqual(len(widths), 15)
+            self.assertGreater(min(widths), 0)
+            self.assertEqual(sum(widths), 11906 - 2 * 1418)
+
+    def test_image_requires_allowed_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            md = root / "input" / "chapter.md"
+            md.parent.mkdir()
+            out = md.with_suffix(".docx")
+            (root / "sample.png").write_bytes(_minimal_png_bytes())
+            md.write_text("![図](../sample.png)", encoding="utf-8")
+            with self.assertRaises(FileNotFoundError):
+                export_chapter_docx(md, out)
+            self.assertFalse(out.exists())
+            self.assertEqual(export_chapter_docx(md, out, media_dir=root)["images"], 1)
 
 
 if __name__ == "__main__":

@@ -107,11 +107,12 @@ def optimize_table_widths(docx_raw: bytes, content_width_twips: int) -> bytes:
                 weights.append(max(4.0, (p80**0.65) + 1.5))
 
         weight_sum = sum(weights)
-        min_col = max(720, int(content_width_twips * 0.07))
-        col_widths = [max(min_col, int(content_width_twips * w / weight_sum)) for w in weights]
+        min_col = min(max(720, int(content_width_twips * 0.07)), content_width_twips // col_count)
+        remaining = content_width_twips - col_count * min_col
+        col_widths = [min_col + int(remaining * w / weight_sum) for w in weights]
         diff = content_width_twips - sum(col_widths)
         widest = max(range(col_count), key=lambda idx: col_widths[idx])
-        col_widths[widest] = max(min_col, col_widths[widest] + diff)
+        col_widths[widest] += diff
 
         tbl_pr = tbl.find(f"{{{W_NS}}}tblPr")
         if tbl_pr is None:
@@ -383,12 +384,15 @@ def _apply_chapter_typography(docx_raw: bytes, layout: dict[str, Any]) -> bytes:
 
 def _resolve_image_path(src: str, input_dir: Path, media_dir: Path | None) -> Path:
     """Markdown画像参照から実画像ファイルを解決する。"""
-    direct = (input_dir / src).resolve()
-    if direct.is_file():
-        return direct
+    root = input_dir.resolve()
+    if not Path(src).anchor:
+        direct = (root / src).resolve()
+        if direct.is_relative_to(root) and direct.is_file():
+            return direct
     if media_dir is not None:
-        candidate = (media_dir / Path(src).name).resolve()
-        if candidate.is_file():
+        root = media_dir.resolve()
+        candidate = (root / Path(src).name).resolve()
+        if candidate.is_relative_to(root) and candidate.is_file():
             return candidate
     raise FileNotFoundError(f"画像ファイルが見つかりません: {src}")
 
@@ -510,7 +514,7 @@ def export_chapter_docx(
                 tbl_lines.append(lines[i].strip())
                 i += 1
             rows = _parse_md_table(tbl_lines)
-            rows = [[_clean_inline_keep_bold(c) for c in row] for row in rows]
+            rows = [[_clean_inline_keep_bold(replace_fn_refs(c)) for c in row] for row in rows]
             src_txt = ""
             cap_txt = ""
             if (
