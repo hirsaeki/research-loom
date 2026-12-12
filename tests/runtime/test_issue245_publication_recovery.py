@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import shutil
+from contextlib import contextmanager
 from copy import deepcopy
 from unittest.mock import patch
 
@@ -259,6 +260,36 @@ class PublicationRecoveryTests(ResearchPackageAcceptanceSupport):
         with self.assertRaises(RuntimeError):
             facade.release_publication(build_id, response)
         self.assertEqual(outside.read_bytes(), before)
+
+    def test_release_reads_operation_under_the_writer_lock(self):
+        facade, build_id = self._ready()
+        request = facade.request_publication_release(build_id, "H")["decision_request"]
+        response = support.Issue220PublicationReleaseTests._approval(request)
+        lock = PublicationReleaseService._file_lock
+        load = PublicationReleaseService._load_release_operation
+        held = set()
+        reads = []
+
+        @contextmanager
+        def tracked_lock(service, name):
+            with lock(service, name):
+                held.add(name)
+                try:
+                    yield
+                finally:
+                    held.remove(name)
+
+        def checked_load(service, request_id):
+            self.assertIn(f"request-{service._request_operation_id(request_id)}", held)
+            reads.append(request_id)
+            return load(service, request_id)
+
+        with (
+            patch.object(PublicationReleaseService, "_file_lock", tracked_lock),
+            patch.object(PublicationReleaseService, "_load_release_operation", checked_load),
+        ):
+            self.assertEqual(facade.release_publication(build_id, response)["status"], "RELEASED")
+        self.assertIn(request["request_id"], reads)
 
     def test_concurrent_identical_approval_records_one_decision(self):
         import threading
