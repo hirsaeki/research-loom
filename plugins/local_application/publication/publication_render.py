@@ -19,6 +19,7 @@ from .publication_release_support import (
     MAX_OUTPUT_BYTES,
     _editorial_status,
     _verify_docx_bytes,
+    coverage_conditions,
 )
 from .reference_selection import filter_references, select_references
 
@@ -564,12 +565,25 @@ class PublicationRenderMixin:
         for missing in policy.get("missing_inputs", []):
             add_issue("PUBLICATION_FORMAL_INPUT_MISSING", str(missing), None, True)
 
+        if formal_report and policy.get("coverage"):
+            conditions = coverage_conditions(policy)
+            scopes = dialect.validator_requirements(policy["coverage"])
+            for item in policy["coverage"]["items"]:
+                if scopes.get(item["id"]) == "" and conditions.get(item["when"], True):
+                    add_issue("UNVERIFIED_MUST", item["id"], None, True)
         blocking_issues = [item for item in issues if item["blocking"]]
         if blocking_issues:
             md.extend(["## Publication diagnostics — release blocked", ""])
-            docx_lines.append(("heading", "Publication diagnostics — release blocked"))
+            docx_lines.append(
+                (
+                    "body" if formal_report else "heading",
+                    "Publication diagnostics — release blocked",
+                )
+            )
             for item in blocking_issues:
                 message = f"{item['code']}: {item['ref']}. Restore exact bytes or create a supported new material/version; rebuild this preview."
+                if item["code"] == "UNVERIFIED_MUST":
+                    message = f"UNVERIFIED_MUST: {item['ref']}. Implement the required validator and rebuild before release."
                 md.extend([message, ""])
                 docx_lines.append(("body", message))
         layout_note = "Machine verification checks native structure, content, image bytes and references only. Inspect every rendered page before approving release; layout quality is not automatically verified."
@@ -627,7 +641,10 @@ class PublicationRenderMixin:
             "writing_feedback": "warning" if feedback else "passed",
             "formal_specification": "failed"
             if policy.get("missing_inputs")
-            or any(item["code"] == "PUBLICATION_FORMAL_VALUE_UNSUPPORTED" for item in issues)
+            or any(
+                item["code"] in {"PUBLICATION_FORMAL_VALUE_UNSUPPORTED", "UNVERIFIED_MUST"}
+                for item in issues
+            )
             else "warning"
             if policy.get("coverage")
             else "passed",

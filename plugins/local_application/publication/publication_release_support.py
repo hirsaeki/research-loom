@@ -194,6 +194,23 @@ def _editorial_status(review: Any, *, overall_check: str | None) -> str:
     return "passed"
 
 
+def coverage_conditions(policy: Mapping) -> dict[str, bool]:
+    """Use the same applicability rules for native drafts and final review."""
+    report = policy.get("formal_report") or {}
+    sources = policy.get("review_conditions", {})
+    return {
+        "report": True,
+        "research_theme": report.get("research_kind") == "research_theme",
+        "commissioned": report.get("research_kind") == "commissioned",
+        "presentation": report.get("presentation_required", False),
+        "printing": report.get("printing_required", False),
+        "submission": report.get("submission_requested", False),
+        "color": report.get("color_used", False),
+        "interview": sources.get("interview", False),
+        "company_information": sources.get("company_information", False),
+    }
+
+
 def _publication_policy(
     package: Mapping[str, Any],
     profile: Mapping[str, Any],
@@ -358,6 +375,10 @@ def _publication_policy(
         policy["word_tools"] = json.loads(tools_row["content"])
     if "bibliography" in inputs:
         policy["bibliography"] = deepcopy(inputs["bibliography"])
+    if coverage and document_mode == "formal_report":
+        scopes = dialect.validator_requirements(coverage)
+        if scopes:
+            policy["validator_requirements"] = scopes
     return policy
 
 

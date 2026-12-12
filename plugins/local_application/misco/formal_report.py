@@ -20,7 +20,7 @@ from ..publication.publication_docx import (
     paragraph_xml,
     table_xml,
 )
-from . import appendix_toc, cover_profile
+from . import appendix_toc, cover_profile, mandatory_checks
 
 NS = {"w": W}
 V = "urn:schemas-microsoft-com:vml"
@@ -191,7 +191,13 @@ def assemble(data: bytes, report: dict, group: str, layout: dict) -> bytes:
         has_text = previous is not None and bool(
             "".join(t.text or "" for t in previous.iter(f"{{{W}}}t"))
         )
-        is_new_exhibit = name == "Caption" or any(
+        # A figure note and its caption belong to the same exhibit.
+        after_figure_note = (
+            previous_name == "SourceCaption"
+            and len(spaced) >= 2
+            and spaced[-2].find(".//w:drawing", NS) is not None
+        )
+        is_new_exhibit = (name == "Caption" and not after_figure_note) or any(
             el.tag.endswith("}blip") for el in paragraph.iter()
         )
         prev_is_exhibit_end = previous is not None and (
@@ -367,6 +373,10 @@ def assemble(data: bytes, report: dict, group: str, layout: dict) -> bytes:
                 elif kind == "paragraph":
                     nodes.append(_p(block["text"], "FormalFrontBody", inline_bold=inline_bold))
                 elif kind == "table":
+                    if block.get("caption"):
+                        nodes.append(_p(block["caption"], "Caption"))
+                    if block.get("source_text"):
+                        nodes.append(_p(block["source_text"], "SourceCaption"))
                     tbl = ET.fromstring(
                         f'<root xmlns:w="{W}">'
                         + table_xml(
@@ -377,6 +387,8 @@ def assemble(data: bytes, report: dict, group: str, layout: dict) -> bytes:
                         + "</root>"
                     )[0]
                     nodes.append(tbl)
+                    if block.get("explanatory_note"):
+                        nodes.append(_p(block["explanatory_note"], "SourceCaption"))
                 elif kind == "image":
                     rel_id = f"rIdFormalAppImg{next_appendix_img}"
                     media_name = f"media/appendix-image-{next_appendix_img}.png"
@@ -392,6 +404,8 @@ def assemble(data: bytes, report: dict, group: str, layout: dict) -> bytes:
                         )
                     )
                     nodes.append(img_el)
+                    if block.get("explanatory_note"):
+                        nodes.append(_p(block["explanatory_note"], "SourceCaption"))
                     if block.get("caption"):
                         cap_el = ET.fromstring(
                             f'<root xmlns:w="{W}">'
@@ -647,7 +661,9 @@ def assemble(data: bytes, report: dict, group: str, layout: dict) -> bytes:
     return out.getvalue()
 
 
-def inspect_formal(data: bytes, report: dict, group: str, layout: dict) -> list[str]:
+def inspect_formal(
+    data: bytes, report: dict, group: str, layout: dict, *, check_manuscript=False
+) -> list[str]:
     """Check native structure against original requirements, not serialized bytes."""
     problems = []
     try:
@@ -657,6 +673,12 @@ def inspect_formal(data: bytes, report: dict, group: str, layout: dict) -> list[
             notes = ET.fromstring(archive.read("word/footnotes.xml"))
             relations = ET.fromstring(archive.read("word/_rels/document.xml.rels"))
             footer = ET.fromstring(archive.read("word/footer1.xml"))
+            if check_manuscript:
+                structure = report["structure"]
+                expected_outline = outline(structure, [row["section_id"] for row in structure])
+                problems.extend(
+                    mandatory_checks.inspect(document, styles, list(expected_outline.values()))
+                )
             if not any(
                 row.get("Type") == R + "/footer" and row.get("Target") == "footer1.xml"
                 for row in relations

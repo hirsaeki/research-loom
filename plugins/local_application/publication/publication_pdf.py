@@ -13,7 +13,7 @@ from pypdf import PdfReader
 from plugins.application_errors import LocalApplicationError
 
 from .publication_dialect import GENERIC_PUBLICATION_DIALECT, PublicationDialect
-from .publication_release_support import MAX_OUTPUT_BYTES
+from .publication_release_support import MAX_OUTPUT_BYTES, coverage_conditions
 
 
 def inspect_pdf(
@@ -230,19 +230,7 @@ def coverage_review(
         or not FormatChecker().conforms(review["reviewed_at"], "date-time")
     ):
         problems.append("review-output-binding")
-    report = policy.get("formal_report", {})
-    sources = policy.get("review_conditions", {})
-    flags = {
-        "report": True,
-        "research_theme": report.get("research_kind") == "research_theme",
-        "commissioned": report.get("research_kind") == "commissioned",
-        "presentation": report.get("presentation_required", False),
-        "printing": report.get("printing_required", False),
-        "submission": report.get("submission_requested", False),
-        "color": report.get("color_used", False),
-        "interview": sources.get("interview", False),
-        "company_information": sources.get("company_information", False),
-    }
+    flags = coverage_conditions(policy)
     if flags["presentation"]:
         presentation = review.get("presentation_review")
         if (
@@ -306,8 +294,13 @@ def coverage_review(
         if not str(row.get("rationale", "")).strip():
             problems.append("missing-review-rationale:" + str(id_))
     applicability = []
+    scopes = dialect.validator_requirements(coverage)
     for item in coverage["items"]:
-        applicable = item["force"] != "example" and bool(flags[item["when"]])
+        applicable = item["force"] != "example" and bool(flags.get(item["when"], True))
+        if item["when"] not in flags:
+            problems.append("unknown-condition:" + item["id"])
+        if applicable and scopes.get(item["id"]) == "":
+            problems.append("UNVERIFIED_MUST:" + item["id"])
         row = by_id.get(item["id"])
         if applicable and (row is None or row.get("status") != "passed"):
             # should deviation is an evaluated warning with a rationale, not a
@@ -328,6 +321,7 @@ def coverage_review(
                 "force": item["force"],
                 "when": item["when"],
                 "review": row,
+                **({"validator_scope": scopes[item["id"]]} if item["id"] in scopes else {}),
             }
         )
     for id_ in [*overall, *FINAL_PDF_CHECKS]:

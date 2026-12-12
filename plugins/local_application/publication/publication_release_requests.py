@@ -118,9 +118,19 @@ class PublicationReleaseRequestMixin:
             ),
         }
 
-    @staticmethod
-    def _require_current_renderer(preview: Mapping[str, Any]) -> None:
-        if preview.get("renderer") != _RENDERER:
+    def _require_current_renderer(
+        self, preview: Mapping[str, Any], build: Mapping[str, Any]
+    ) -> None:
+        policy = build.get("publication_policy", {})
+        coverage = policy.get("coverage")
+        scopes = (
+            self._dialect(build.get("publication_profile", {})).validator_requirements(coverage)
+            if coverage
+            else {}
+        )
+        if preview.get("renderer") != _RENDERER or (
+            scopes and policy.get("validator_requirements") != scopes
+        ):
             raise LocalApplicationError(
                 "APPLICATION-PUBLICATION-REBUILD-REQUIRED-001",
                 "Create a new preview with the current renderer before a new approval; retain historical releases unchanged",
@@ -350,7 +360,7 @@ class PublicationReleaseRequestMixin:
                     "recovered_at": self.facade._application.clock.now(),
                 }
 
-            self._require_current_renderer(preview)
+            self._require_current_renderer(preview, build)
             from uuid import uuid4
 
             request: dict[str, Any] = {
@@ -544,7 +554,7 @@ class PublicationReleaseRequestMixin:
             elif operation is None:
                 self._lost_release_facts()
             else:
-                self._require_current_renderer(preview)
+                self._require_current_renderer(preview, build)
                 self._require_current_project_config(build)
                 decision = {
                     "decision_id": decision_id,

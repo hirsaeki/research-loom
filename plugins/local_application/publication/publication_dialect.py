@@ -31,6 +31,10 @@ class PublicationDialect:
     body_length_check: str | None = None
     supports_local_references: bool = False
 
+    def validator_requirements(self, coverage: Mapping[str, Any]) -> dict[str, str]:
+        """Machine scope per mandatory clause. Empty values identify missing checks."""
+        return {}
+
     def appendix_page_prefix(self, policy: Mapping[str, Any]) -> str:
         """Expected appendix footer prefix from the selected formal layout (#621)."""
         return ""
