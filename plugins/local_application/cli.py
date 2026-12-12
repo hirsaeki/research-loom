@@ -124,6 +124,15 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--effective-profile-set", required=True)
     _add_output_json(init)
 
+    migrate = sub.add_parser("migrate-layout")
+    _add_workspace(migrate)
+    mode = migrate.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--apply", action="store_true", help="Copy legacy files while all writers are stopped"
+    )
+    mode.add_argument("--dry-run", action="store_true", help="Preview only (default)")
+    _add_output_json(migrate)
+
     init_finish = sub.add_parser("init-finish")
     _add_workspace(init_finish)
     init_finish.add_argument("--expected-binding-digest", required=True)
@@ -204,6 +213,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     research_input = sub.add_parser("research-input")
     research_input_sub = research_input.add_subparsers(dest="research_input_command", required=True)
+    scan = research_input_sub.add_parser("scan", help="Register new intake originals in place")
+    _add_workspace(scan)
+    _add_output_json(scan)
     research_input_register = research_input_sub.add_parser("register")
     _add_workspace(research_input_register)
     _add_input_json(research_input_register)
@@ -630,6 +642,11 @@ def _doctor_with_optional_attention(
 
 
 def _run(args: argparse.Namespace) -> Mapping[str, Any]:
+    if args.command == "migrate-layout":
+        from .workspace.user_layout import migrate_layout
+
+        return migrate_layout(args.workspace, apply=args.apply)
+
     if args.command == "init":
         return LocalApplicationFacade.initialize_workspace(
             args.workspace,
@@ -832,6 +849,8 @@ def _run(args: argparse.Namespace) -> Mapping[str, Any]:
                         format=args.format,
                     )
         if args.command == "research-input":
+            if args.research_input_command == "scan":
+                return facade.scan_project_inputs()
             if args.research_input_command == "register":
                 return facade.register_project_input(_read_input(args.json_input))
             if args.research_input_command == "list":

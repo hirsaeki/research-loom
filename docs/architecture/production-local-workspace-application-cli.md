@@ -324,14 +324,13 @@ ChatGPT Work is the MVP human-facing consumer. It owns natural-language reasonin
 Files supplied inside a host conversation follow the same rule. A host/session
 attachment is not durable Loom material merely because Work or Codex can read it. If
 the human asks to use the file in the research, the host first materializes it beneath
-the opened workspace. `intake/chat/<host-attachment-id>/...` is the shared staging
-convention; it is ordinary operator-controlled workspace content, not a new durable
-store or authority layer.
+the opened workspace following the [workspace layout](workspace-layout.md).
+Legacy `intake/chat/<host-attachment-id>/...` remains supported for staging.
 
 The host then chooses one existing semantic ingress explicitly:
 
 - project framing/context -> `research-input register` using an existing typed role;
-- research source -> the existing Desktop Research attempt/capture/collect flow.
+- research source -> register original provenance and also use the existing Desktop Research attempt/capture/collect flow.
 
 Project Input registration accepts either an absolute file inside the controlled
 workspace or a workspace-relative locator. Desktop Research capture continues to use

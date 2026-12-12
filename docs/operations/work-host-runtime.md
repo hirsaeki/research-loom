@@ -91,7 +91,8 @@ Scratch is an execution location, not the sole durable research record. Use the
 existing [stopped Parent backup and restore procedure](../architecture/parent-backup-restore.md).
 There is no second Work research store and no live SQLite file synchronization.
 
-Use `<workspace>/intake/working/` for disposable trial, conversion, and rendering
+Follow the [workspace layout](../architecture/workspace-layout.md).
+Use `<workspace>/work/working/` for disposable trial, conversion, and rendering
 files. A host may create and remove these files without registering each trial or
 seeking a disposal decision. If that directory is not writable, report the failure
 and stop the affected operation; do not silently choose another writable directory.
@@ -106,7 +107,7 @@ trial. Verify the saved object through its public read after persistence. Source
 paths may remain as provenance, but must never be the active locator for saved
 content. A failed import or verification leaves that result unsaved, even if a
 working file or export still exists. The completed result must remain usable after
-`intake/working/` is removed.
+`work/working/` is removed.
 
 1. Stop all users/writers of the workspace and close every application handle.
 2. Keep it stopped, run public `doctor`, and record the result and repository HEAD.

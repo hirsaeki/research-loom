@@ -10,7 +10,8 @@ Assume the workspace is already initialized and an authoritative Research Questi
 
 The `file` field may be an absolute path inside the opened workspace or a
 workspace-relative locator. Hosts that materialize conversation attachments should
-prefer the shared `intake/chat/<host-attachment-id>/...` staging convention.
+keep research originals in [intake](workspace-layout.md). Legacy
+`intake/chat/<host-attachment-id>/...` staging remains supported.
 
 ```bash
 ./research-loom resume --workspace "$WS" --json

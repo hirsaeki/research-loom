@@ -12,6 +12,7 @@ from typing import Any
 
 from plugins._infra.atomic_write import write_durable
 from plugins.application_errors import LocalApplicationError
+from plugins.local_application.workspace.user_layout import deliver_release
 
 from .publication_release_support import (
     _RENDERER,
@@ -598,6 +599,7 @@ class PublicationReleaseRequestMixin:
             result = {
                 "status": "RELEASED" if fresh else ("RESTORED" if restored else "VERIFIED_REUSE"),
                 "release": manifest,
+                **deliver_release(self.workspace, release_id, artifact.name, payload),
                 "research_state_mutation_performed": False,
             }
             if restored and not fresh:

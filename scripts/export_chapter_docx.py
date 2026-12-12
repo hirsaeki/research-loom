@@ -629,7 +629,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--input", required=True, type=Path, help="入力する単章・部分原稿Markdownファイル"
     )
-    parser.add_argument("--output", required=True, type=Path, help="出力するDOCXファイルパス")
+    parser.add_argument("--output", type=Path, help="出力するDOCXファイルパス")
+    parser.add_argument(
+        "--workspace", type=Path, help="既定の出力先はワークスペースの deliverables/ 配下"
+    )
     parser.add_argument(
         "--layout-spec", type=Path, default=None, help="組版レイアウト仕様JSON（任意）"
     )
@@ -642,6 +645,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--overwrite", action="store_true", help="既存DOCXの上書きを許可する")
     args = parser.parse_args(argv)
+    if args.output is None:
+        root = args.workspace or next(
+            (p for p in args.input.absolute().parents if (p / ".research-loom").is_dir()), None
+        )
+        if root is None:
+            parser.error("ワークスペース外の入力には --workspace または --output が必要です")
+        folder = root / "deliverables"
+        args.output = folder / args.input.with_suffix(".docx").name
+        if folder.is_symlink() or folder.is_junction() or args.output.is_symlink():
+            parser.error("出力先のリンクは使用できません")
 
     overrides: dict[str, Path] = {}
     for item in args.figure_map:

@@ -102,7 +102,14 @@ Treat the decision request as a conversational hard stop: after stating the mean
 
 ## Supplied attachment intake
 
-Use `<workspace>/intake/working/` for disposable trials, conversions, and render
+Direct humans to drop originals in `intake/` without sorting. At session start
+and after new drops, run `research-input scan --workspace "$WS" --json` and
+inspect any errors. Keep these originals in place. Copy only what needs editing
+to `work/`. Accept human edits there as changes. Store Desktop Research notes
+in `work/research/`, official snapshots and imported reports in `intake/`,
+and submission or sharing copies in `deliverables/`.
+
+Use `<workspace>/work/working/` for disposable trials, conversions, and render
 checks. These files need no individual research registration or disposal approval.
 If the selected working location cannot be written, report the failure; do not
 silently redirect work to another writable path. Save selected results through
@@ -115,12 +122,16 @@ result, not every trial.
 When the human supplies a file during a research conversation and asks Loom-backed
 research to use it, do not leave the only copy in host/session context.
 
-1. Materialize the host attachment beneath the opened workspace, preferably under
-   `intake/chat/<host-attachment-id>/`. This is staging, not research authority.
+1. Leave transient diagnostics in the host. For research or writing inputs,
+   compare SHA-256 with intake originals, reuse identical content, otherwise
+   copy under `intake/` with the original basename (append a sequence before
+   the extension on collision, create exclusively, verify the copied digest).
+   Register as Project Input with attachment provenance before using it.
+   Existing `intake/chat/<host-attachment-id>/` staging remains supported.
 2. Choose the semantic route explicitly from the human's intent.
 3. Use the existing public ingress for that route.
-4. Verify the durable public read before treating the attachment as persisted. The
-   staging file may be removed after that verification.
+4. Verify the durable public read before treating the attachment as persisted.
+   Keep the intake original. Only disposable staging may be removed.
 
 ### Project framing/context
 
@@ -130,7 +141,7 @@ path.
 
 ```json
 {
-  "file": "intake/chat/ATT-123/project-brief.md",
+  "file": "intake/project-brief.md",
   "role": "project_brief",
   "expected_snapshot_id": "<current snapshot id>",
   "expected_snapshot_digest": "<current snapshot digest>",

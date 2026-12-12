@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import mimetypes
 from collections.abc import Callable, Mapping
 from copy import deepcopy
@@ -140,6 +141,85 @@ class ProjectInputMixin:
             str(state.current_snapshot["id"]),
             str(state.current_snapshot["content_digest"]),
         )
+
+    def scan_project_inputs(self) -> Mapping[str, Any]:
+        from plugins.local_application.workspace.user_layout import (
+            check_path,
+            legacy_destination,
+        )
+
+        root = self._workspace_root
+        intake = root / "intake"
+        _, snapshot_id, snapshot_digest = self._current_binding()
+        known = {}
+        cursor = None
+        while True:
+            page = self.list_project_inputs(cursor=cursor)
+            known.update(
+                {item["content_digest"]: item["input_id"] for item in page["project_inputs"]}
+            )
+            cursor = page["next_cursor"]
+            if not cursor:
+                break
+
+        registered, reused, issues = [], [], []
+
+        def record_error(error: OSError) -> None:
+            issues.append({"code": "APPLICATION-INTAKE-001", "message": str(error)})
+
+        try:
+            check_path(intake, directory=True)
+            for parent, dirs, files in intake.walk(on_error=record_error):
+                for name in list(dirs):
+                    if parent == intake and (
+                        legacy_destination(name) or name.casefold() in {"chat", "material-sources"}
+                    ):
+                        dirs.remove(name)
+                        continue
+                    check_path(parent / name, directory=True)
+                for name in sorted(files):
+                    path = parent / name
+                    relative = path.relative_to(root).as_posix()
+                    try:
+                        content = read_controlled_file(
+                            self._application.execution_store, path, max_bytes=_MAX_BYTES
+                        )
+                        digest = "sha256:" + hashlib.sha256(content).hexdigest()
+                        if digest in known:
+                            self.show_project_input(known[digest], format="base64")
+                            reused.append({"file": relative, "input_id": known[digest]})
+                            continue
+                        item = self.register_project_input(
+                            {
+                                "file": relative,
+                                "role": "other",
+                                "provenance": {"source": "intake_drop"},
+                                "expected_snapshot_id": snapshot_id,
+                                "expected_snapshot_digest": snapshot_digest,
+                            }
+                        )["project_input"]
+                        registered.append(item)
+                        known[item["content_digest"]] = item["input_id"]
+                    except (
+                        OSError,
+                        ValueError,
+                        LocalApplicationError,
+                        LocalExecutionStoreError,
+                    ) as exc:
+                        issues.append(
+                            {
+                                "code": getattr(exc, "code", "APPLICATION-INTAKE-001"),
+                                "message": f"{relative}: {exc}",
+                            }
+                        )
+        except (OSError, ValueError) as exc:
+            issues.append({"code": "APPLICATION-INTAKE-001", "message": str(exc)})
+        return {
+            "status": "ERROR" if issues else "OK",
+            "registered": registered,
+            "reused": reused,
+            "issues": issues,
+        }
 
     def register_project_input(self, value: Mapping[str, Any]) -> Mapping[str, Any]:
         allowed = {

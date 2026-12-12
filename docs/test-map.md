@@ -162,6 +162,7 @@ Unit tests live in `tests/unit/<package>/`, integration and acceptance tests in
 | `plugins/local_application/workspace/research_attention_handlers.py` | `tests/runtime/test_profile_generation_advancement_attention.py` |
 | `plugins/local_application/workspace/research_handlers.py` | — |
 | `plugins/local_application/workspace/research_question_batch.py` | — |
+| `plugins/local_application/workspace/user_layout.py` | `tests/runtime/test_issue637_workspace_layout.py` |
 | `plugins/local_application/workspace/workspace.py` | `tests/contracts/test_misco_production_profiles.py`<br>`tests/contracts/test_writer_answer_delivery_records.py`<br>`tests/runtime/test_core_store_schema_baseline.py`<br>`tests/runtime/test_issue249_review_fixes.py`<br>`tests/runtime/test_issue255_workspace_lock.py`<br>`tests/runtime/test_issue257_workspace_initialization.py`<br>`tests/runtime/test_issue91_review_fixes.py`<br>`tests/runtime/test_pr27_review_regressions.py`<br>`tests/runtime/test_profile_constraint_enforcement.py`<br>`tests/runtime/test_profile_generation_advancement.py` |
 | `plugins/local_application/workspace/workspace_initialization.py` | `tests/runtime/test_core_store_schema_baseline.py`<br>`tests/runtime/test_issue257_workspace_initialization.py` |
 | `plugins/local_application/workspace/workspace_lock.py` | `tests/runtime/test_issue255_workspace_lock.py` |
@@ -211,7 +212,7 @@ Unit tests live in `tests/unit/<package>/`, integration and acceptance tests in
 | `plugins/local_survey_analysis_store.py` | `tests/unit/plugins/local_application/survey/test_survey_analysis_facade.py` |
 | `plugins/local_survey_response_store.py` | `tests/runtime/test_issue221_real_survey_intake.py`<br>`tests/runtime/test_issue251_malformed_response_conflicts.py`<br>`tests/runtime/test_issue251_real_survey_batches.py`<br>`tests/runtime/test_survey_analysis_review_fixes.py`<br>`tests/runtime/test_survey_response_review_fixes.py`<br>`tests/runtime/test_survey_response_review_round2.py`<br>`tests/unit/plugins/local_application/survey/test_survey_analysis_facade.py`<br>`tests/unit/plugins/local_application/survey/test_survey_response_capture.py` |
 | `plugins/local_survey_store.py` | `tests/runtime/test_delphi_two_round_production.py`<br>`tests/runtime/test_issue222_survey_virtual_pretest_comparison.py`<br>`tests/runtime/test_issue251_real_survey_batches.py`<br>`tests/runtime/test_optional_store_write_transactions.py`<br>`tests/runtime/test_survey_production.py`<br>`tests/runtime/test_survey_production_hardening.py`<br>`tests/unit/plugins/local_application/virtual_runner/test_virtual_runner_execute.py` |
-| `plugins/local_workspace_layout.py` | `tests/unit/plugins/local_application/virtual_runner/test_virtual_runner_facade.py` |
+| `plugins/local_workspace_layout.py` | `tests/runtime/test_issue637_workspace_layout.py`<br>`tests/unit/plugins/local_application/virtual_runner/test_virtual_runner_facade.py` |
 | `plugins/research_visual_semantics.py` | `tests/runtime/test_issue405_research_charts.py`<br>`tests/runtime/test_issue406_generated_explanations.py` |
 | `plugins/sqlite_state_store/_bootstrap.py` | — |
 | `plugins/sqlite_state_store/_diagnostics.py` | `tests/unit/plugins/sqlite_state_store/test_diagnostics.py` |
