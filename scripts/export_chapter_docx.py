@@ -90,6 +90,11 @@ def optimize_table_widths(docx_raw: bytes, content_width_twips: int) -> bytes:
         col_count = max(len(tr.findall(f"{{{W_NS}}}tc")) for tr in trs)
         if col_count <= 0:
             continue
+        if col_count > content_width_twips:
+            raise ValueError(
+                f"本文幅 {content_width_twips} twip に {col_count} 列を配置できません。"
+                "原稿の表を分割するか、本文幅を広げて再出力してください。"
+            )
 
         weights: list[float] = []
         for col_idx in range(col_count):

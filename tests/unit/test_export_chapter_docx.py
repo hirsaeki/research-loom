@@ -10,7 +10,7 @@ import zlib
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from scripts.export_chapter_docx import W_NS, export_chapter_docx
+from scripts.export_chapter_docx import W_NS, export_chapter_docx, optimize_table_widths
 
 CI_WINDOWS = True
 
@@ -228,6 +228,8 @@ class ExportChapterDocxTest(unittest.TestCase):
             self.assertEqual(len(widths), 15)
             self.assertGreater(min(widths), 0)
             self.assertEqual(sum(widths), 11906 - 2 * 1418)
+            with self.assertRaisesRegex(ValueError, "表を分割"):
+                optimize_table_widths(out.read_bytes(), 14)
 
     def test_image_requires_allowed_directory(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
