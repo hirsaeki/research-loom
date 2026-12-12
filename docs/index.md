@@ -39,6 +39,7 @@ Start with the [repository README](../README.md), the [target monorepo structure
 - [MISCO Writer Profile application](architecture/misco-writer-profile-application.md)
 - [Writer communication priority delivery](architecture/writer-communication-delivery.md)
 - [MISCO Publication Profile application](architecture/misco-publication-profile-application.md)
+- [MISCO mandatory publication checks and review scope](architecture/misco-publication-mandatory-validation.md)
 - [Optional local bibliography selection](architecture/local-bibliography-selection.md)
 - [Writer rule adoption and review scope (Issue 464)](architecture/writer-rule-adoption.md)
 

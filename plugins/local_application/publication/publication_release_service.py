@@ -128,6 +128,7 @@ class PublicationReleaseService(PublicationReleaseRequestMixin, PublicationRende
             "formal_specification": {
                 "PUBLICATION_FORMAL_INPUT_MISSING",
                 "PUBLICATION_FORMAL_VALUE_UNSUPPORTED",
+                "UNVERIFIED_MUST",
             },
             "editorial_qa": set(),
             "final_pdf_machine": set(),
@@ -501,7 +502,7 @@ class PublicationReleaseService(PublicationReleaseRequestMixin, PublicationRende
                 "PUBLICATION-PDF-INPUT",
                 "PDF finalization requires a complete formal-report draft under a coverage Profile",
             )
-        self._require_current_renderer(source_manifest)
+        self._require_current_renderer(source_manifest, source)
         self._require_current_project_config(source)
         docx = next(row for row in source["outputs"] if row["format"] == "docx")
         if (

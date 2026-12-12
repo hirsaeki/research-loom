@@ -10,7 +10,7 @@ from plugins.application_errors import LocalApplicationError
 
 from ..publication.publication_dialect import PublicationDialect
 from ..publication.publication_release_support import source_tags
-from . import formal_report
+from . import formal_report, mandatory_checks
 
 MISCO_PUBLICATION_PROFILE_ID = "misco.publication"
 MISCO_EDITORIAL_QA = "misco-editorial-qa"
@@ -28,6 +28,13 @@ class MiscoPublicationDialect(PublicationDialect):
     body_page_range: tuple[int, int] | None = (50, 60)
     body_length_check: str | None = "misco-body-length"
     supports_local_references: bool = True
+
+    def validator_requirements(self, coverage: Mapping[str, Any]) -> dict[str, str]:
+        return {
+            item["id"]: mandatory_checks.SCOPES.get(item["id"], "")
+            for item in coverage["items"]
+            if item["force"] == "must" and "validator" in item.get("consumer", "").split("/")
+        }
 
     def appendix_page_prefix(self, policy: Mapping[str, Any]) -> str:
         layout = policy.get("formal_spec_profile", {}).get("docx_layout", {})
@@ -203,7 +210,7 @@ class MiscoPublicationDialect(PublicationDialect):
     def inspect_formal_report(
         self, docx: bytes, report: dict, group: str, layout: dict
     ) -> list[str]:
-        return formal_report.inspect_formal(docx, report, group, layout)
+        return formal_report.inspect_formal(docx, report, group, layout, check_manuscript=True)
 
 
 MISCO_PUBLICATION_DIALECT = MiscoPublicationDialect()
