@@ -1,15 +1,20 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$SourceDocx,
     [Parameter(Mandatory)][string]$OutputPdf,
     [Parameter(Mandatory)][string]$ReceiptPath,
-    [string]$TocHelperPath
+    [string]$TocHelperPath,
+    [string]$OutputDocx
 )
 $ErrorActionPreference = 'Stop'
 $source = (Resolve-Path -LiteralPath $SourceDocx).Path
 $pdf = [IO.Path]::GetFullPath($OutputPdf)
 $receipt = [IO.Path]::GetFullPath($ReceiptPath)
+$outDocx = if ($OutputDocx) { [IO.Path]::GetFullPath($OutputDocx) } else { $null }
 if ($source -eq $pdf -or $source -eq $receipt -or $pdf -eq $receipt -or (Test-Path -LiteralPath $pdf) -or (Test-Path -LiteralPath $receipt)) {
+    throw 'Use distinct source/output/receipt paths; existing outputs are never overwritten.'
+}
+if ($outDocx -and ($outDocx -eq $source -or $outDocx -eq $pdf -or $outDocx -eq $receipt -or (Test-Path -LiteralPath $outDocx))) {
     throw 'Use distinct source/output/receipt paths; existing outputs are never overwritten.'
 }
 $sourceDigest = 'sha256:' + (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -114,14 +119,33 @@ try {
             }
         }
         if ($ranges['body'][0] % 2) { throw 'Body still does not open on a left physical page.' }
-        $pdfDigest = 'sha256:' + (Get-FileHash -LiteralPath $pdf -Algorithm SHA256).Hash.ToLowerInvariant()
-        $hostReceipt = @{source_docx_digest=$sourceDigest; pdf_digest=$pdfDigest; software='Microsoft Word'; software_version=$word.Version; fields_updated=$true; page_ranges=$ranges}
-        if ($requiresTocHelper) { $hostReceipt.appendix_toc = $tocStats; $hostReceipt.toc_helper_sha256 = $helperDigest }
-        $hostReceipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $receipt -Encoding utf8
+        $wordVersion = $word.Version
+        if ($outDocx) {
+            # 提出用DOCXへ保存する前に、頁計測用の一時RL_*ブックマークを除去する
+            foreach ($part in $parts) {
+                $bmName = 'RL_' + $part
+                if ($document.Bookmarks.Exists($bmName)) {
+                    $document.Bookmarks.Item($bmName).Delete()
+                }
+            }
+            $outDocxDir = Split-Path -Parent $outDocx
+            if ($outDocxDir -and -not (Test-Path -LiteralPath $outDocxDir)) {
+                $null = New-Item -ItemType Directory -Force -Path $outDocxDir
+            }
+            $document.SaveAs2([ref]$outDocx, [ref]16)
+        }
     } finally { $document.Close(0) }
 } finally { $word.Quit() }
+$pdfDigest = 'sha256:' + (Get-FileHash -LiteralPath $pdf -Algorithm SHA256).Hash.ToLowerInvariant()
+$hostReceipt = @{source_docx_digest=$sourceDigest; pdf_digest=$pdfDigest; software='Microsoft Word'; software_version=$wordVersion; fields_updated=$true; page_ranges=$ranges}
+if ($outDocx) {
+    $hostReceipt.output_docx_digest = 'sha256:' + (Get-FileHash -LiteralPath $outDocx -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+if ($requiresTocHelper) { $hostReceipt.appendix_toc = $tocStats; $hostReceipt.toc_helper_sha256 = $helperDigest }
+$hostReceipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $receipt -Encoding utf8
 if (('sha256:' + (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()) -ne $sourceDigest) {
     throw 'Source DOCX changed during rendering.'
 }
+if ($outDocx) { Write-Output "Rendered DOCX: $outDocx" }
 Write-Output "Rendered PDF: $pdf"
 Write-Output "Host receipt: $receipt"

@@ -191,9 +191,19 @@ def assemble(data: bytes, report: dict, group: str, layout: dict) -> bytes:
         has_text = previous is not None and bool(
             "".join(t.text or "" for t in previous.iter(f"{{{W}}}t"))
         )
-        if has_text and (
-            name in {"Heading2", "Heading3"} or (name == "Heading4" and previous_name == "Normal")
-        ):
+        is_new_exhibit = name == "Caption" or any(
+            el.tag.endswith("}blip") for el in paragraph.iter()
+        )
+        prev_is_exhibit_end = previous is not None and (
+            previous.tag == f"{{{W}}}tbl" or previous_name == "SourceCaption"
+        )
+        if (
+            has_text
+            and (
+                name in {"Heading2", "Heading3"}
+                or (name == "Heading4" and previous_name == "Normal")
+            )
+        ) or (prev_is_exhibit_end and is_new_exhibit):
             spaced.append(_p(""))
         spaced.append(paragraph)
     native = spaced
