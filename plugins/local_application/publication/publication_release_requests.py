@@ -418,7 +418,12 @@ class PublicationReleaseRequestMixin:
                 "APPLICATION-PUBLICATION-RELEASE-DECISION-001",
                 "release requires the exact Publication release decision response",
             )
-        request = self._load_release_request(str(response["request_id"]))
+        request_id = str(response["request_id"])
+        operation_id = self._request_operation_id(request_id)
+        # On Windows even a short-lived reader can prevent atomic replacement.
+        # Release the lock for preview checks and revalidate under it before commit.
+        with self._file_lock(f"request-{operation_id}"):
+            request = self._load_release_request(request_id)
         if (
             response.get("request_digest") != request["request_digest"]
             or response.get("actor_id") != request["human_actor_id"]
@@ -464,7 +469,6 @@ class PublicationReleaseRequestMixin:
                 (build_id + preview["content_digest"] + decision_id).encode("utf-8")
             ).hexdigest()[:24]
         )
-        operation_id = self._request_operation_id(request["request_id"])
         with self._file_lock(f"request-{operation_id}"):
             operation = self._load_release_operation(request["request_id"])
             if operation is not None and operation["request"] != request:
