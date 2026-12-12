@@ -9,6 +9,7 @@ Use this Skill only after a Writer manuscript revision and its Research Package/
 3. Use the selected Profile resources as authority for pinned formal layout and URL display. Supply runtime inputs only for genuinely project/material/review-specific values with authoritative provenance. Never infer research-group type, permission state, or editorial approval from examples or historical papers.
 4. Inspect the preview/build receipt. A generated DOCX is only a preview until machine checks, required editorial QA, rendered-page review, and the bound human release decision are complete.
 5. If a release request is allowed, inspect the exact rendered bytes named by that request before approving. Release approval applies only to that exact preview/output binding.
+6. Use `work/` for editable trials and render checks. After release, check `delivery_path` and any warnings before sharing the copy in `deliverables/`. Chapter exports there do not imply release approval.
 
 ## Profile-pinned formal inputs
 

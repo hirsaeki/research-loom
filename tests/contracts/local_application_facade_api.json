@@ -354,6 +354,11 @@
     "signature": "(self, payload: 'Mapping[str, Any]') -> 'Mapping[str, Any]'"
   },
   {
+    "name": "scan_project_inputs",
+    "kind": "method",
+    "signature": "(self) -> 'Mapping[str, Any]'"
+  },
+  {
     "name": "select_writer_composition",
     "kind": "method",
     "signature": "(self, composition_id: 'str', version: 'int', digest: 'str') -> 'Mapping[str, Any]'"

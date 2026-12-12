@@ -42,6 +42,12 @@ class PublicationApprovalBindingTests(ResearchPackageAcceptanceSupport):
         facade, build, _request, response, manifest, root = self._released()
         artifact = root / "artifact.docx"
         original = artifact.read_bytes()
+        delivery = self.workspace / "deliverables" / f"{manifest['release_id']}-artifact.docx"
+        self.assertEqual(delivery.read_bytes(), original)
+        delivery.write_bytes(b"local edits")
+        retry = facade.release_publication(build["build_id"], response)
+        self.assertEqual(retry["warnings"][0]["code"], "PUBLICATION-DELIVERY-001")
+        self.assertEqual(delivery.read_bytes(), b"local edits")
         changed = original + b"\nUNAPPROVED-TRAILER\n"
         self.assertTrue(_verify_docx_bytes(changed))
         artifact.write_bytes(changed)

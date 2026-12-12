@@ -135,6 +135,8 @@ class LocalApplicationFacadeCore:
         project_config_file: str | Path,
         effective_profile_set_file: str | Path,
     ) -> Mapping[str, Any]:
+        from .workspace.user_layout import ROLES
+
         opened = LocalWorkspace.init(
             workspace,
             project_config_file,
@@ -148,6 +150,7 @@ class LocalApplicationFacadeCore:
             )
             return {
                 "status": "INITIALIZED",
+                "directories": dict(ROLES),
                 "workspace": str(opened.root),
                 "project_id": opened.project_id,
                 "active_lineage": state.active_lineage_ref,

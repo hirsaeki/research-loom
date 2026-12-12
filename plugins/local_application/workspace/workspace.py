@@ -674,6 +674,10 @@ class LocalWorkspace:
                 app.close()
                 app = None
                 _atomic_json_write(internal / BINDING_NAME, binding)
+                from .user_layout import ROLES
+
+                for name in ROLES:
+                    (root / name).mkdir()
                 marker.unlink()
             finally:
                 if app is not None:
@@ -779,6 +783,10 @@ class LocalWorkspace:
             integrity = cls._doctor_deep(workspace, integrity)
         try:
             root = _assert_safe_workspace_root(Path(workspace))
+            from .user_layout import layout_warnings
+
+            if integrity.get("status") == "OK" and (warnings := layout_warnings(root)):
+                integrity = {**integrity, "warnings": warnings}
             marker = _safe_locator(
                 root, f"{INTERNAL_DIR}/{INITIALIZING_MARKER}", require_exists=False
             )
